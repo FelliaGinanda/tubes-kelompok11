@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pemantauan K3</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg:#f6f7f9; --line:#e6e9ee; --ink:#1f2933; --muted:#8793a1;
+    --r-bg:#fdeeee; --r-line:#f1c2c2; --r-ink:#c0392b; --r-solid:#e88585;
+    --a-bg:#fff5dc; --a-line:#f3dc9e; --a-ink:#946200; --a-solid:#f0b84a;
+    --g-bg:#e9f6ef; --g-line:#bde2cb; --g-ink:#25764a; --g-solid:#72c592;
+    --accent-bg:#e5e9fb; --accent-line:#c9d2f4; --accent-ink:#3b4a9e;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--ink); font-size:14px; }
+  button { font:inherit; color:inherit; }
+  .wrap { max-width:1200px; margin:0 auto; padding:20px 16px 40px; }
+
+  /* level tokens */
+  .lv0 { --tint:#fff;       --line-s:var(--line);   --ink-s:var(--ink);   --solid:#aab4c0; }
+  .lv1 { --tint:var(--r-bg); --line-s:var(--r-line); --ink-s:var(--r-ink); --solid:var(--r-solid); }
+  .lv2 { --tint:var(--a-bg); --line-s:var(--a-line); --ink-s:var(--a-ink); --solid:var(--a-solid); }
+  .lv3 { --tint:var(--g-bg); --line-s:var(--g-line); --ink-s:var(--g-ink); --solid:var(--g-solid); }
+
+  /* top bar */
+  .top { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
+  .brand { font-size:18px; font-weight:700; margin-right:auto; display:flex; align-items:center; gap:10px; }
+  .pill { display:inline-flex; align-items:center; gap:7px; padding:7px 12px; border-radius:999px; background:#fff; border:1px solid var(--line); font-size:12px; font-weight:600; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--a-solid); }
+  .dot.ok { background:var(--g-solid); } .dot.bad { background:var(--r-solid); }
+  .btn { border:1px solid var(--line); background:#fff; border-radius:10px; padding:8px 12px; font-weight:600; font-size:13px; cursor:pointer; transition:background .15s, border-color .15s; }
+  .btn:hover { background:#f0f2f5; }
+  .btn.primary { background:var(--accent-bg); border-color:var(--accent-line); color:var(--accent-ink); }
+  .btn.primary:hover { background:#d9dffa; }
+  .btn.on { background:var(--accent-bg); border-color:var(--accent-line); color:var(--accent-ink); }
+  .btn.danger { background:var(--r-bg); border-color:var(--r-line); color:var(--r-ink); }
+  .btn.icon { padding:8px 10px; }
+  .search { position:relative; }
+  .search input { border:1px solid var(--line); border-radius:10px; padding:8px 12px 8px 32px; font:inherit; font-size:13px; width:190px; background:#fff; outline:none; }
+  .search input:focus { border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-bg); }
+  .search::before { content:"🔍"; position:absolute; left:10px; top:50%; transform:translateY(-50%); font-size:12px; }
+
+  .switch { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer; padding:6px 12px; border-radius:10px; background:#fff; border:1px solid var(--line); }
+  .switch input { display:none; }
+  .track { width:34px; height:20px; border-radius:999px; background:#d5dae1; position:relative; transition:background .2s; }
+  .track::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:transform .2s; box-shadow:0 1px 2px rgba(0,0,0,.2); }
+  .switch input:checked + .track { background:var(--r-solid); }
+  .switch input:checked + .track::after { transform:translateX(14px); }
+
+  .strip { display:none; background:var(--r-bg); border:1px solid var(--r-line); color:var(--r-ink); font-weight:600; font-size:12px; text-align:center; padding:8px; border-radius:10px; margin-bottom:12px; }
+  .strip.show { display:block; }
+
+  /* tiles */
+  .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:18px; }
+  @media (max-width:720px) { .tiles { grid-template-columns:repeat(2,1fr); } }
+  .tile { text-align:left; border:1px solid var(--line-s); background:var(--tint); border-radius:14px; padding:14px 16px; cursor:pointer; transition:transform .15s, box-shadow .15s; }
+  .tile:hover { transform:translateY(-2px); }
+  .tile.on { box-shadow:0 0 0 2px var(--solid); }
+  .tile .n { font-size:30px; font-weight:700; line-height:1; color:var(--ink-s); }
+  .tile .l { margin-top:8px; font-size:12px; font-weight:600; color:var(--ink-s); display:flex; align-items:center; gap:6px; }
+  .tile .l i { width:8px; height:8px; border-radius:50%; background:var(--solid); display:inline-block; }
+
+  /* cards */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:12px; }
+  .card { background:var(--tint); border:1px solid var(--line-s); border-left:5px solid var(--solid); border-radius:14px; padding:14px; cursor:pointer; transition:transform .15s, box-shadow .15s; outline:none; }
+  .card:hover, .card:focus-visible { transform:translateY(-2px); box-shadow:0 8px 20px rgba(31,41,51,.08); }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(232,133,133,.4); } 50% { box-shadow:0 0 0 7px rgba(232,133,133,0); } }
+  @media (prefers-reduced-motion: no-preference) { .card.lv1 { animation:pulse 2s infinite; } }
+  .row { display:flex; align-items:center; gap:10px; }
+  .avatar { width:36px; height:36px; flex:none; border-radius:50%; background:#fff; border:1px solid var(--line-s); color:var(--ink-s); display:grid; place-items:center; font-weight:700; font-size:13px; }
+  .name { font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub { font-size:11px; color:var(--muted); }
+  .tag { margin-left:auto; flex:none; font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px; background:#fff; color:var(--ink-s); border:1px solid var(--line-s); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; min-height:22px; }
+  .chip { font-size:11px; font-weight:600; padding:3px 9px; border-radius:999px; background:#fff; border:1px solid var(--line); color:#52606d; }
+  .chip.c1 { color:var(--r-ink); border-color:var(--r-line); }
+  .chip.c2 { color:var(--a-ink); border-color:var(--a-line); }
+  .chip.c3 { color:var(--g-ink); border-color:var(--g-line); }
+  .chip.dis { background:#f1f3f6; border-color:#e3e7ec; color:#52606d; }
+  .vitals { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .vital { background:#fff; border:1px solid var(--line); border-radius:10px; padding:8px 4px; text-align:center; }
+  .vital b { display:block; font-size:17px; line-height:1.2; }
+  .vital span { font-size:10px; color:var(--muted); font-weight:500; }
+  .vital.v1 { border-color:var(--r-line); } .vital.v1 b { color:var(--r-ink); }
+  .vital.v2 { border-color:var(--a-line); } .vital.v2 b { color:var(--a-ink); }
+  .foot { display:flex; justify-content:space-between; gap:8px; margin-top:10px; font-size:11px; color:var(--muted); }
+  .foot span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  .empty { grid-column:1/-1; text-align:center; padding:48px 16px; color:var(--muted); background:#fff; border:1px dashed var(--line); border-radius:14px; }
+  .empty b { display:block; color:var(--ink); font-size:15px; margin-bottom:4px; }
+
+  /* drawer */
+  .scrim { position:fixed; inset:0; background:rgba(31,41,51,.25); opacity:0; pointer-events:none; transition:opacity .2s; z-index:40; }
+  .scrim.show { opacity:1; pointer-events:auto; }
+  .drawer { position:fixed; top:0; right:0; height:100%; width:min(400px,100%); background:#fff; z-index:50; transform:translateX(100%); transition:transform .25s ease; overflow:auto; box-shadow:-10px 0 30px rgba(0,0,0,.08); }
+  .drawer.show { transform:none; }
+  .dhead { padding:20px; background:var(--tint); border-bottom:1px solid var(--line-s); }
+  .dbody { padding:20px; display:flex; flex-direction:column; gap:20px; }
+  .dbody h4 { margin:0 0 8px; font-size:12px; color:var(--muted); font-weight:600; }
+  .x { margin-left:auto; border:none; background:#fff; width:32px; height:32px; border-radius:50%; cursor:pointer; font-size:18px; line-height:1; border:1px solid var(--line-s); }
+  .big .vital b { font-size:22px; }
+  .big .vital { padding:12px 4px; }
+  .spark { width:100%; height:80px; display:block; background:#fafbfc; border:1px solid var(--line); border-radius:10px; }
+  .bars { display:inline-flex; align-items:flex-end; gap:2px; height:14px; }
+  .bars i { width:4px; background:#d5dae1; border-radius:1px; }
+  .bars i.on { background:var(--g-solid); }
+  .kv { display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .kv:last-child { border-bottom:none; }
+  .kv span:first-child { color:var(--muted); }
+  .acts { display:flex; gap:8px; }
+  .acts .btn { flex:1; }
+
+  /* modal */
+  .modal { position:fixed; inset:0; display:none; place-items:center; background:rgba(31,41,51,.3); z-index:60; padding:16px; }
+  .modal.show { display:grid; }
+  .box { background:#fff; border-radius:16px; width:min(440px,100%); padding:20px; max-height:90vh; overflow:auto; }
+  .box h3 { margin:0 0 14px; font-size:16px; }
+  .field { margin-bottom:14px; }
+  .field label.t { display:block; font-size:12px; font-weight:600; color:#52606d; margin-bottom:6px; }
+  .field input[type=text] { width:100%; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font:inherit; outline:none; }
+  .field input[type=text]:focus { border-color:var(--accent-line); box-shadow:0 0 0 3px var(--accent-bg); }
+  .opts { display:flex; flex-wrap:wrap; gap:6px; }
+  .opt input { display:none; }
+  .opt span { display:inline-block; padding:6px 12px; border-radius:999px; border:1px solid var(--line); cursor:pointer; font-size:12px; font-weight:600; background:#fff; transition:all .15s; }
+  .opt input:checked + span { background:var(--accent-bg); border-color:var(--accent-line); color:var(--accent-ink); }
+  .opt small { opacity:.6; font-weight:500; }
+  .mfoot { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
+  .legend { display:flex; flex-direction:column; gap:10px; font-size:13px; }
+  .legend div { display:flex; gap:10px; padding:10px 12px; border-radius:10px; background:var(--tint); border:1px solid var(--line-s); }
+  .legend b { min-width:62px; color:var(--ink-s); }
+
+  /* toast */
+  .toasts { position:fixed; left:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:70; }
+  @keyframes in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+  .toast { background:var(--tint); border:1px solid var(--line-s); border-left:5px solid var(--solid); color:var(--ink-s); border-radius:12px; padding:10px 14px; font-size:13px; font-weight:600; box-shadow:0 8px 24px rgba(31,41,51,.12); animation:in .2s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand">Pemantauan K3</div>
+    <div class="pill"><span id="dot" class="dot"></span><span id="conn">Menghubungkan</span></div>
+    <div class="search"><input id="cari" type="search" placeholder="Cari siswa" aria-label="Cari siswa"></div>
+    <button id="btn-suara" class="btn icon" title="Bunyi saat ada yang masuk Bahaya">🔕</button>
+    <button id="btn-info" class="btn icon" title="Aturan status">ⓘ</button>
+    <button id="btn-tambah" class="btn primary">+ Siswa</button>
+    <label class="switch"><input id="sw-bencana" type="checkbox"><span class="track"></span>Mode bencana</label>
+  </header>
+
+  <div id="strip" class="strip">Mode bencana aktif · gelang mengirim data tiap 2 dan 20 detik</div>
+
+  <section class="tiles" id="tiles"></section>
+  <section class="grid" id="grid"></section>
+</div>
+
+<!-- drawer detail -->
+<div id="scrim" class="scrim"></div>
+<aside id="drawer" class="drawer" aria-label="Detail siswa"></aside>
+
+<!-- modal tambah/edit -->
+<div id="modal-siswa" class="modal">
+  <form class="box" id="form-siswa">
+    <h3 id="m-title">Tambah siswa</h3>
+    <input type="hidden" id="edit-id" value="">
+    <div class="field"><label class="t" for="f-id">Device ID gelang</label><input type="text" id="f-id" required style="text-transform:uppercase;font-family:monospace"></div>
+    <div class="field"><label class="t" for="f-nama">Nama</label><input type="text" id="f-nama" required placeholder="Budi Santoso"></div>
+    <div class="field"><label class="t">Riwayat penyakit</label>
+      <div class="opts" id="f-opts"></div></div>
+    <div class="field"><label class="t" for="f-lain">Lainnya (pisahkan koma)</label><input type="text" id="f-lain" placeholder="Alergi debu, Sinus"></div>
+    <div class="mfoot"><button type="button" class="btn" data-close>Batal</button><button class="btn primary" type="submit">Simpan</button></div>
+  </form>
+</div>
+
+<!-- modal info -->
+<div id="modal-info" class="modal">
+  <div class="box">
+    <h3>Aturan status</h3>
+    <div class="legend">
+      <div class="lv1"><b>Bahaya</b><span>Jatuh, sensor hilang setelah normal, SpO₂ di bawah 92%, detak di atas 120 atau di bawah 50</span></div>
+      <div class="lv2"><b>Waspada</b><span>Belum ada pembacaan, SpO₂ 92–94%, detak 101–120 atau 50–59</span></div>
+      <div class="lv3"><b>Normal</b><span>Detak 60–100, SpO₂ 95% ke atas, tidak jatuh</span></div>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin:14px 0 0">Dalam satu status, siswa dengan skor tertinggi (riwayat penyakit + kondisi vital) tampil paling atas.</p>
+    <div class="mfoot"><button class="btn" data-close>Tutup</button></div>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script>
+/* ---------- Data & aturan ---------- */
+const BOBOT = { "Penyakit Jantung":7, "Asma":6, "Epilepsi":5, "Diabetes":4, "Hipertensi":4, "Batu Ginjal":2 };
+const LABEL = { 1:"Bahaya", 2:"Waspada", 3:"Normal" };
+
+const telAwal = lokasi => ({ jari_terpasang:false, bpm:0, spo2:0, akselerasi_g:1.0, jatuh:false, rssi:-100, lokasi, lastMpu:null, lastMax:null, hist:[] });
+
+let daftarUser = [
+  { device_id:"GELANG_01", nama:"Siswa 1 (ESP32 Live)", penyakit:["Asma","Diabetes"], pernahTerdeteksi:false, telemetry:telAwal("Menunggu aktivasi") },
+  { device_id:"GELANG_02", nama:"Siswa 2", penyakit:["Batu Ginjal"], pernahTerdeteksi:false, telemetry:telAwal("Menunggu aktivasi") }
+];
+
+let filter = 0;          // 0 = semua, 1/2/3 = level
+let query = "";
+let selected = null;     // device_id yang dibuka di drawer
+let konfirmHapus = false;
+let suaraOn = false, audioCtx = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const inisial = n => n.replace(/\(.*?\)/g,"").trim().split(/\s+/).slice(0,2).map(w => w[0] || "").join("").toUpperCase() || "?";
+
+function skorPenyakit(list) {
+  return list.reduce((a, p) => { p = p.trim(); return p ? a + (BOBOT[p] !== undefined ? BOBOT[p] : 2) : a; }, 0);
+}
+
+/* Logika evaluasi sama seperti sebelumnya, hanya alasan dibuat singkat berbentuk chip */
+function evaluasi(u) {
+  const t = u.telemetry;
+  const aktif = t.jari_terpasang === true && t.bpm > 0;
+  const sp = skorPenyakit(u.penyakit);
+  let skor = sp, level = 3;
+  const chips = [], v = { bpm:3, spo2:3, g:3 };
+
+  if (t.jatuh) { skor += 20; level = 1; v.g = 1; chips.push({ t:`Jatuh ${t.akselerasi_g} G`, l:1 }); }
+
+  if (!aktif) {
+    if (u.pernahTerdeteksi) {
+      skor += 15; level = 1; chips.push({ t:"Sensor hilang", l:1 });
+      return { level, skor, sp, chips, v };
+    } else if (!t.jatuh) {
+      return { level:2, skor:sp + 1, sp, chips:[{ t:"Menunggu sensor", l:2 }], v };
+    }
+  }
+
+  if (aktif) {
+    if (t.spo2 < 95) {
+      skor += (95 - t.spo2) * 2;
+      if (t.spo2 < 92) { level = Math.min(level,1); v.spo2 = 1; chips.push({ t:`SpO₂ ${t.spo2}%`, l:1 }); }
+      else             { level = Math.min(level,2); v.spo2 = 2; chips.push({ t:`SpO₂ ${t.spo2}%`, l:2 }); }
+    }
+    if (t.bpm > 100) {
+      skor += Math.floor((t.bpm - 100) / 5);
+      if (t.bpm > 120) { level = Math.min(level,1); v.bpm = 1; chips.push({ t:`Detak ${t.bpm}`, l:1 }); }
+      else             { level = Math.min(level,2); v.bpm = 2; chips.push({ t:`Detak ${t.bpm}`, l:2 }); }
+    } else if (t.bpm < 60) {
+      skor += Math.floor((60 - t.bpm) / 5);
+      if (t.bpm < 50) { level = Math.min(level,1); v.bpm = 1; chips.push({ t:`Detak ${t.bpm}`, l:1 }); }
+      else            { level = Math.min(level,2); v.bpm = 2; chips.push({ t:`Detak ${t.bpm}`, l:2 }); }
+    }
+  }
+  if (!chips.length) chips.push({ t:"Stabil", l:3 });
+  return { level, skor, sp, chips, v };
+}
+
+/* ---------- Util tampilan ---------- */
+function ago(ts) {
+  if (!ts) return "Belum ada data";
+  const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (s < 5) return "Baru saja";
+  if (s < 60) return s + " dtk lalu";
+  if (s < 3600) return Math.floor(s / 60) + " mnt lalu";
+  return Math.floor(s / 3600) + " jam lalu";
+}
+const lastSeen = t => Math.max(t.lastMpu || 0, t.lastMax || 0) || null;
+const statusOnline = u => u.online === true ? " · online" : u.online === false ? " · offline" : "";
+const vcls = l => l === 1 ? "v1" : l === 2 ? "v2" : "";
+
+function spark(hist, level) {
+  if (hist.length < 2) return `<div class="spark" style="display:grid;place-items:center;font-size:12px;color:var(--muted)">Menunggu data detak jantung</div>`;
+  const lo = 40, hi = 140, W = 300, H = 80;
+  const y = v => H - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * H;
+  const step = W / Math.max(hist.length - 1, 1);
+  const pts = hist.map((v, i) => `${(i * step).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const col = level === 1 ? "#d96a6a" : level === 2 ? "#d99a1f" : "#3fa56b";
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+    <rect x="0" y="${y(100)}" width="${W}" height="${y(60) - y(100)}" fill="#e9f6ef"/>
+    <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+  </svg>`;
+}
+function sinyal(rssi) {
+  const n = rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : rssi > -100 ? 1 : 0;
+  return `<span class="bars">${[5,8,11,14].map((h, i) => `<i class="${i < n ? "on" : ""}" style="height:${h}px"></i>`).join("")}</span>`;
+}
+
+/* ---------- Render ---------- */
+function evaluasiSemua() {
+  return daftarUser
+    .map(u => ({ u, h: evaluasi(u) }))
+    .sort((a, b) => a.h.level !== b.h.level ? a.h.level - b.h.level : b.h.skor - a.h.skor);
+}
+
+function cekPerubahan(semua) {
+  semua.forEach(({ u, h }) => {
+    if (u._lv !== undefined && h.level < u._lv) {
+      toast(`${u.nama}: ${LABEL[h.level]} · ${h.chips.map(c => c.t).join(", ")}`, h.level);
+      if (h.level === 1) beep();
+    }
+    u._lv = h.level;
+  });
+}
+
+function render() {
+  const semua = evaluasiSemua();
+  cekPerubahan(semua);
+
+  const hitung = { 1:0, 2:0, 3:0 };
+  semua.forEach(({ h }) => hitung[h.level]++);
+
+  $("tiles").innerHTML = [
+    { f:0, cls:"lv0", n:semua.length, l:"Semua" },
+    { f:1, cls:"lv1", n:hitung[1], l:"Bahaya" },
+    { f:2, cls:"lv2", n:hitung[2], l:"Waspada" },
+    { f:3, cls:"lv3", n:hitung[3], l:"Normal" }
+  ].map(x => `<button class="tile ${x.cls} ${filter === x.f ? "on" : ""}" data-filter="${x.f}">
+      <div class="n">${x.n}</div><div class="l"><i></i>${x.l}</div></button>`).join("");
+
+  const q = query.trim().toLowerCase();
+  const tampil = semua.filter(({ u, h }) =>
+    (filter === 0 || h.level === filter) &&
+    (!q || u.nama.toLowerCase().includes(q) || u.device_id.toLowerCase().includes(q)));
+
+  $("grid").innerHTML = tampil.length ? tampil.map(({ u, h }) => {
+    const t = u.telemetry, ts = lastSeen(t);
+    return `<article class="card lv${h.level}" data-id="${esc(u.device_id)}" tabindex="0">
+      <div class="row">
+        <div class="avatar">${esc(inisial(u.nama))}</div>
+        <div style="min-width:0"><div class="name">${esc(u.nama)}</div><div class="sub">${esc(u.device_id)}${statusOnline(u)}</div></div>
+        <span class="tag">${LABEL[h.level]}</span>
+      </div>
+      <div class="chips">${h.chips.map(c => `<span class="chip c${c.l}">${esc(c.t)}</span>`).join("")}</div>
+      <div class="vitals">
+        <div class="vital ${vcls(h.v.bpm)}"><b>${t.jari_terpasang ? t.bpm : "–"}</b><span>BPM</span></div>
+        <div class="vital ${vcls(h.v.spo2)}"><b>${t.jari_terpasang ? t.spo2 + "%" : "–"}</b><span>SpO₂</span></div>
+        <div class="vital ${vcls(h.v.g)}"><b>${t.jatuh ? "Jatuh" : Number(t.akselerasi_g).toFixed(1)}</b><span>G</span></div>
+      </div>
+      <div class="foot"><span>📍 ${esc(t.lokasi)}</span><span data-ts="${ts || ""}">${ts ? ago(ts) : (t.retained ? "Data tersimpan" : "Belum ada data")}</span></div>
+    </article>`;
+  }).join("") : `<div class="empty"><b>${daftarUser.length ? "Tidak ada hasil" : "Belum ada siswa"}</b>${daftarUser.length ? "Coba ubah filter atau kata kunci." : "Klik “+ Siswa” untuk menambahkan."}</div>`;
+
+  renderDrawer(semua);
+}
+
+function renderDrawer(semua) {
+  const d = $("drawer");
+  const item = selected && (semua || evaluasiSemua()).find(x => x.u.device_id === selected);
+  if (!item) { d.classList.remove("show"); $("scrim").classList.remove("show"); selected = null; return; }
+  const { u, h } = item, t = u.telemetry, ts = lastSeen(t);
+  d.className = `drawer show lv${h.level}`;
+  $("scrim").classList.add("show");
+  d.innerHTML = `
+    <div class="dhead">
+      <div class="row">
+        <div class="avatar">${esc(inisial(u.nama))}</div>
+        <div style="min-width:0"><div class="name" style="font-size:16px">${esc(u.nama)}</div><div class="sub">${esc(u.device_id)}${statusOnline(u)}</div></div>
+        <button class="x" data-act="tutup" aria-label="Tutup">×</button>
+      </div>
+      <div class="chips" style="margin:14px 0 0"><span class="tag" style="margin:0">${LABEL[h.level]}</span>${h.chips.map(c => `<span class="chip c${c.l}">${esc(c.t)}</span>`).join("")}</div>
+    </div>
+    <div class="dbody" style="--tint:#fff">
+      <div class="vitals big">
+        <div class="vital ${vcls(h.v.bpm)}"><b>${t.jari_terpasang ? t.bpm : "–"}</b><span>BPM</span></div>
+        <div class="vital ${vcls(h.v.spo2)}"><b>${t.jari_terpasang ? t.spo2 + "%" : "–"}</b><span>SpO₂</span></div>
+        <div class="vital ${vcls(h.v.g)}"><b>${t.jatuh ? "Jatuh" : Number(t.akselerasi_g).toFixed(1)}</b><span>G</span></div>
+      </div>
+      <div><h4>Detak jantung (60–100 normal)</h4>${spark(t.hist, h.level)}</div>
+      <div><h4>Riwayat penyakit</h4>
+        <div class="opts">${u.penyakit.length ? u.penyakit.map(p => `<span class="chip dis">${esc(p)}</span>`).join("") : `<span class="sub">Tidak ada</span>`}</div></div>
+      <div>
+        <div class="kv"><span>Lokasi</span><b>${esc(t.lokasi)}</b></div>
+        <div class="kv"><span>Sinyal</span><span style="color:inherit">${sinyal(t.rssi)} <small style="color:var(--muted)">${t.rssi} dBm</small></span></div>
+        <div class="kv"><span>Pembaruan</span><span data-ts="${ts || ""}" style="color:inherit">${ts ? ago(ts) : (t.retained ? "Data tersimpan" : "Belum ada data")}</span></div>
+        <div class="kv"><span>Skor prioritas</span><b>${h.skor} <small style="color:var(--muted);font-weight:500">(penyakit +${h.sp})</small></b></div>
+      </div>
+      <div class="acts">
+        <button class="btn" data-act="edit">Edit</button>
+        <button class="btn danger" data-act="hapus">${konfirmHapus ? "Yakin hapus?" : "Hapus"}</button>
+      </div>
+    </div>`;
+}
+
+/* ---------- Toast & suara ---------- */
+function toast(teks, level) {
+  const el = document.createElement("div");
+  el.className = `toast lv${level}`;
+  el.textContent = teks;
+  $("toasts").appendChild(el);
+  setTimeout(() => { el.style.transition = "opacity .3s"; el.style.opacity = "0"; setTimeout(() => el.remove(), 300); }, 4500);
+}
+function beep() {
+  if (!suaraOn || !audioCtx) return;
+  try {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = "sine"; o.frequency.value = 660;
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.5);
+  } catch (e) {}
+}
+
+/* ---------- Modal siswa ---------- */
+$("f-opts").innerHTML = Object.keys(BOBOT).map(p =>
+  `<label class="opt"><input type="checkbox" name="penyakit" value="${p}"><span>${p} <small>+${BOBOT[p]}</small></span></label>`).join("");
+
+function bukaForm(id) {
+  const u = id ? daftarUser.find(x => x.device_id === id) : null;
+  $("m-title").textContent = u ? "Edit siswa" : "Tambah siswa";
+  $("edit-id").value = u ? u.device_id : "";
+  $("f-id").value = u ? u.device_id : "GELANG_" + String(daftarUser.length + 1).padStart(2, "0");
+  $("f-nama").value = u ? u.nama : "";
+  document.querySelectorAll('input[name="penyakit"]').forEach(cb => cb.checked = !!u && u.penyakit.includes(cb.value));
+  $("f-lain").value = u ? u.penyakit.filter(p => BOBOT[p] === undefined).join(", ") : "";
+  $("modal-siswa").classList.add("show");
+  $("f-nama").focus();
+}
+$("form-siswa").addEventListener("submit", e => {
+  e.preventDefault();
+  const editId = $("edit-id").value;
+  const dipilih = [...document.querySelectorAll('input[name="penyakit"]:checked')].map(c => c.value);
+  const lain = $("f-lain").value.split(",").map(s => s.trim()).filter(Boolean);
+  const data = { device_id:$("f-id").value.trim().toUpperCase(), nama:$("f-nama").value.trim(), penyakit:[...dipilih, ...lain] };
+  if (!editId) {
+    if (daftarUser.some(u => u.device_id === data.device_id)) { toast("Device ID sudah dipakai", 2); return; }
+    daftarUser.push({ ...data, pernahTerdeteksi:false, telemetry:telAwal("Menunggu...") });
+    toast(`${data.nama} ditambahkan`, 3);
+  } else {
+    const u = daftarUser.find(x => x.device_id === editId);
+    Object.assign(u, data);
+    if (selected === editId) selected = data.device_id;
+  }
+  $("modal-siswa").classList.remove("show");
+  render();
+});
+
+/* ---------- Event ---------- */
+document.addEventListener("click", e => {
+  const tile = e.target.closest("[data-filter]");
+  if (tile) { const f = +tile.dataset.filter; filter = (filter === f ? 0 : f); render(); return; }
+
+  const act = e.target.closest("[data-act]");
+  if (act) {
+    const a = act.dataset.act;
+    if (a === "tutup") { selected = null; konfirmHapus = false; render(); }
+    if (a === "edit") bukaForm(selected);
+    if (a === "hapus") {
+      if (!konfirmHapus) { konfirmHapus = true; render(); setTimeout(() => { konfirmHapus = false; renderDrawer(); }, 3000); }
+      else { daftarUser = daftarUser.filter(u => u.device_id !== selected); selected = null; konfirmHapus = false; render(); }
+    }
+    return;
+  }
+
+  const card = e.target.closest(".card");
+  if (card) { selected = card.dataset.id; konfirmHapus = false; renderDrawer(); return; }
+
+  if (e.target.closest("[data-close]") || e.target.classList.contains("modal")) {
+    document.querySelectorAll(".modal").forEach(m => m.classList.remove("show")); return;
+  }
+  if (e.target === $("scrim")) { selected = null; render(); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { document.querySelectorAll(".modal").forEach(m => m.classList.remove("show")); if (selected) { selected = null; render(); } }
+  if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("card")) { e.preventDefault(); selected = e.target.dataset.id; renderDrawer(); }
+});
+$("cari").addEventListener("input", e => { query = e.target.value; render(); });
+$("btn-tambah").onclick = () => bukaForm(null);
+$("btn-info").onclick = () => $("modal-info").classList.add("show");
+$("btn-suara").onclick = () => {
+  suaraOn = !suaraOn;
+  if (suaraOn && !audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  $("btn-suara").textContent = suaraOn ? "🔔" : "🔕";
+  $("btn-suara").classList.toggle("on", suaraOn);
+  if (suaraOn) beep();
+};
+$("sw-bencana").addEventListener("change", e => kirimTrigger(e.target.checked ? "ON" : "OFF"));
+
+/* ---------- MQTT (EMQX) ---------- */
+/* Harus sama dengan GRUP di kode ESP32 */
+const GRUP = "tim11";
+const BASE = `kelas-08A/29/${GRUP}`;
+const norm = s => String(s).replace(/_/g, "").toLowerCase();   // GELANG_01 -> gelang01 (id di topic)
+
+const mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+  clientId: "dashboard-k3-" + Math.random().toString(16).slice(2, 10),
+  reconnectPeriod: 3000,
+  clean: true
+});
+const setConn = (cls, teks) => { $("dot").className = "dot " + cls; $("conn").textContent = teks; };
+mqttClient.on("connect", () => { setConn("ok", "Terhubung"); mqttClient.subscribe(`${BASE}/+/+`); });
+mqttClient.on("reconnect", () => setConn("", "Menghubungkan ulang"));
+mqttClient.on("close", () => setConn("bad", "Terputus"));
+mqttClient.on("error", () => setConn("bad", "Gagal terhubung"));
+
+function kirimTrigger(cmd) {
+  if (!mqttClient.connected) { toast("Belum terhubung ke broker", 2); $("sw-bencana").checked = !$("sw-bencana").checked; return; }
+  /* satu topic cmd per gelang: kelas-08A/29/tim11/<id>/cmd */
+  daftarUser.forEach(u => mqttClient.publish(`${BASE}/${norm(u.device_id)}/cmd`, cmd));
+  $("strip").classList.toggle("show", cmd === "ON");
+  toast(cmd === "ON" ? "Mode bencana diaktifkan" : "Kembali ke standby", cmd === "ON" ? 1 : 3);
+}
+
+function pushHist(t) { t.hist.push(t.bpm); if (t.hist.length > 30) t.hist.shift(); }
+
+mqttClient.on("message", (topic, msg, packet) => {
+  try {
+    const parts = topic.split("/");              // kelas-08A / 29 / tim11 / gelang01 / mpu
+    const jenis = parts[parts.length - 1], idTopic = parts[parts.length - 2];
+    const isi = msg.toString();
+    const u = daftarUser.find(x => norm(x.device_id) === idTopic);
+    if (!u) return;
+
+    if (jenis === "status") { u.online = (isi === "online"); render(); return; }
+    if (jenis === "mode") {
+      const aktif = isi === "1";
+      $("sw-bencana").checked = aktif;
+      $("strip").classList.toggle("show", aktif);
+      return;
+    }
+    if (jenis !== "mpu" && jenis !== "max") return;
+
+    const d = JSON.parse(isi);
+    const t = u.telemetry, retained = packet && packet.retain, now = Date.now();
+    /* pesan retained = data terakhir yang disimpan broker, bukan data baru */
+    const stamp = retained ? null : now;
+    if (jenis === "mpu") {
+      Object.assign(t, { akselerasi_g:d.akselerasi_g, jatuh:d.jatuh, rssi:d.rssi, lokasi:d.lokasi });
+      if (!retained) t.lastMpu = now;
+    } else {
+      Object.assign(t, { jari_terpasang:d.jari_terpasang, bpm:d.bpm, spo2:d.spo2, rssi:d.rssi, lokasi:d.lokasi });
+      if (!retained) t.lastMax = now;
+      if (d.jari_terpasang === true && d.bpm > 0) { u.pernahTerdeteksi = true; if (!retained) pushHist(t); }
+    }
+    t.retained = !!retained && !lastSeen(t);
+    render();
+  } catch (err) {}
+});
+
+/* label "x detik lalu" ikut berjalan tanpa render ulang */
+setInterval(() => document.querySelectorAll('[data-ts]:not([data-ts=""])').forEach(el => { el.textContent = ago(+el.dataset.ts || null); }), 1000);
+
+render();
+</script>
+</body>
+</html>
